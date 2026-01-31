@@ -6,13 +6,19 @@ use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
-    /**
-     * Seed the application's database.
-     *
-     * @return void
-     */
-    public function run()
+    public function run(): void
     {
-        // \App\Models\User::factory(10)->create();
+        $this->call([
+            BranchSeeder::class,
+            UserSeeder::class,
+            TransactionCategorySeeder::class,
+            ExpenseCategorySeeder::class,
+            TreasurerAssignmentSeeder::class,
+            SavingsSeeder::class,
+            LoanSettingsSeeder::class,
+            LoanProductsSeeder::class,
+            CompleteLoanSeeder::class,
+            MeetingSeeder::class,
+        ]);
     }
 }

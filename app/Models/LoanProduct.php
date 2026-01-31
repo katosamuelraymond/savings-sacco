@@ -5,7 +5,6 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class LoanProduct extends Model
 {
@@ -14,140 +13,220 @@ class LoanProduct extends Model
     protected $fillable = [
         'name',
         'code',
+        'category',
         'description',
-        'minimum_amount',
-        'maximum_amount',
+        'min_amount',
+        'max_amount',
         'interest_rate',
         'interest_type',
-        'minimum_tenure',
-        'maximum_tenure',
-        'processing_fee_rate',
-        'insurance_fee_rate',
-        'penalty_rate',
-        'minimum_savings_months',
-        'minimum_savings_balance',
-        'eligibility_type',
-        'requirements',
-        'terms_and_conditions',
-        'is_active',
-        'sort_order',
+        'min_term_months',
+        'max_term_months',
+        'min_membership_months',
+        'savings_requirement_percentage',
+        'requires_guarantors',
+        'min_guarantors',
+        'max_guarantors',
+        'processing_fee_percentage',
+        'insurance_fee_percentage',
+        'late_payment_penalty_percentage',
+        'status',
+        'created_by',
     ];
 
     protected $casts = [
-        'minimum_amount' => 'decimal:2',
-        'maximum_amount' => 'decimal:2',
+        'min_amount' => 'decimal:2',
+        'max_amount' => 'decimal:2',
         'interest_rate' => 'decimal:2',
-        'processing_fee_rate' => 'decimal:2',
-        'insurance_fee_rate' => 'decimal:2',
-        'penalty_rate' => 'decimal:2',
-        'minimum_savings_balance' => 'decimal:2',
-        'is_active' => 'boolean',
-        'requirements' => 'array',
-        'created_at' => 'datetime',
-        'updated_at' => 'datetime',
-        'deleted_at' => 'datetime',
+        'savings_requirement_percentage' => 'decimal:2',
+        'processing_fee_percentage' => 'decimal:2',
+        'insurance_fee_percentage' => 'decimal:2',
+        'late_payment_penalty_percentage' => 'decimal:2',
+        'requires_guarantors' => 'boolean',
     ];
 
-    /**
-     * The attributes that should be mutated to dates.
-     *
-     * @var array
-     */
-    protected $dates = [
-        'deleted_at',
-        'created_at', 
-        'updated_at',
-    ];
-
-    /**
-     * Default attribute values
-     *
-     * @var array
-     */
-    protected $attributes = [
-        'is_active' => true,
-        'processing_fee_rate' => 0,
-        'insurance_fee_rate' => 0,
-        'penalty_rate' => 0,
-        'minimum_savings_months' => 3,
-        'minimum_savings_balance' => 0,
-        'sort_order' => 0,
-        'eligibility_type' => 'all',
-        'interest_type' => 'reducing',
-    ];
+    // Constants for categories
+    const CATEGORY_GENERAL = 'general';
+    const CATEGORY_EMERGENCY = 'emergency';
+    const CATEGORY_EDUCATION = 'education';
+    const CATEGORY_BUSINESS = 'business';
+    const CATEGORY_AGRICULTURE = 'agriculture';
+    const CATEGORY_DEVELOPMENT = 'development';
+    const CATEGORY_PERSONAL = 'personal';
 
     // Relationships
-    public function loans(): HasMany
+    public function loans()
     {
         return $this->hasMany(Loan::class);
     }
 
-    public function loanApplications(): HasMany
+    public function creator()
     {
-        return $this->hasMany(LoanApplication::class);
+        return $this->belongsTo(User::class, 'created_by');
     }
 
     // Scopes
     public function scopeActive($query)
     {
-        return $query->where('is_active', true);
+        return $query->where('status', 'active');
     }
 
-    public function scopeInactive($query)
+    public function scopeByCategory($query, $category)
     {
-        return $query->where('is_active', false);
+        return $query->where('category', $category);
     }
 
-    public function scopeBySortOrder($query)
+    // Business Logic Methods
+    public function calculateProcessingFee($amount)
     {
-        return $query->orderBy('sort_order')->orderBy('name');
+        return ($amount * $this->processing_fee_percentage) / 100;
     }
 
-    // Helpers
-    public function calculateMonthlyRepayment($principal, $tenure): float
+    public function calculateInsuranceFee($amount)
     {
-        // Validate inputs
-        if ($principal <= 0 || $tenure <= 0) {
-            return 0;
+        return ($amount * $this->insurance_fee_percentage) / 100;
+    }
+
+    public function calculateTotalFees($amount)
+    {
+        return $this->calculateProcessingFee($amount) + $this->calculateInsuranceFee($amount);
+    }
+
+    public function calculateMonthlyInstallment($amount, $termMonths)
+    {
+        if ($this->interest_type === 'flat') {
+            $totalInterest = ($amount * $this->interest_rate * $termMonths) / (12 * 100);
+            $totalAmount = $amount + $totalInterest;
+            return $totalAmount / $termMonths;
+        } else {
+            // Reducing balance calculation
+            $monthlyRate = $this->interest_rate / 12 / 100;
+            $installment = ($amount * $monthlyRate * pow(1 + $monthlyRate, $termMonths))
+                          / (pow(1 + $monthlyRate, $termMonths) - 1);
+            return $installment;
+        }
+    }
+
+    public function validateLoanApplication($member, $amount, $termMonths)
+    {
+        // Check amount limits
+        if ($amount < $this->min_amount || $amount > $this->max_amount) {
+            return [
+                'valid' => false,
+                'message' => "Loan amount must be between {$this->min_amount} and {$this->max_amount}"
+            ];
         }
 
-        $monthlyRate = ($this->interest_rate / 100) / 12;
-        
-        // Avoid division by zero for 0% interest
-        if ($monthlyRate == 0) {
-            return $principal / $tenure;
+        // Check term limits
+        if ($termMonths < $this->min_term_months || $termMonths > $this->max_term_months) {
+            return [
+                'valid' => false,
+                'message' => "Loan term must be between {$this->min_term_months} and {$this->max_term_months} months"
+            ];
         }
-        
-        $factor = pow(1 + $monthlyRate, $tenure);
-        
-        return ($principal * $monthlyRate * $factor) / ($factor - 1);
+
+        // Check membership duration
+        if ($member->date_joined) {
+            $membershipMonths = $member->date_joined->diffInMonths(now());
+            if ($membershipMonths < $this->min_membership_months) {
+                return [
+                    'valid' => false,
+                    'message' => "Minimum membership of {$this->min_membership_months} months required"
+                ];
+            }
+        }
+
+        // Check savings requirement
+        $savingsBalance = $member->getCurrentSavingsBalance();
+        $requiredSavings = ($amount * $this->savings_requirement_percentage) / 100;
+        if ($savingsBalance < $requiredSavings) {
+            return [
+                'valid' => false,
+                'message' => "Minimum savings balance of {$requiredSavings} required"
+            ];
+        }
+
+        return ['valid' => true, 'message' => 'Application valid'];
     }
 
-    public function getInterestTypeTextAttribute(): string
-{
-    switch ($this->interest_type) {
-        case 'flat':
-            return 'Flat Rate';
-        case 'reducing':
-            return 'Reducing Balance';
-        default:
-            return 'Unknown';
-    }
-}
-
-    /**
-     * Check if loan amount is within product range
-     */
-    public function isAmountInRange($amount): bool
+    // Accessors
+    public function getCategoryLabelAttribute()
     {
-        return $amount >= $this->minimum_amount && $amount <= $this->maximum_amount;
+        return match($this->category) {
+            self::CATEGORY_EMERGENCY => 'Emergency Loan',
+            self::CATEGORY_EDUCATION => 'Education Loan',
+            self::CATEGORY_BUSINESS => 'Business Loan',
+            self::CATEGORY_AGRICULTURE => 'Agriculture Loan',
+            self::CATEGORY_DEVELOPMENT => 'Development Loan',
+            self::CATEGORY_PERSONAL => 'Personal Loan',
+            default => ucfirst($this->category),
+        };
     }
 
-    /**
-     * Check if tenure is within product range
-     */
-    public function isTenureInRange($tenure): bool
+    public function getStatusBadgeAttribute()
     {
-        return $tenure >= $this->minimum_tenure && $tenure <= $this->maximum_tenure;
+        return match($this->status) {
+            'active' => '<span class="badge bg-success">Active</span>',
+            'inactive' => '<span class="badge bg-secondary">Inactive</span>',
+            'archived' => '<span class="badge bg-info">Archived</span>',
+            default => '<span class="badge bg-secondary">' . $this->status . '</span>',
+        };
+    }
+
+    // Static Methods
+    public static function getDefaultProducts()
+    {
+        return [
+            [
+                'name' => 'Emergency Loan',
+                'code' => 'EMERG-001',
+                'category' => self::CATEGORY_EMERGENCY,
+                'description' => 'Short-term emergency funding for urgent needs',
+                'min_amount' => 1000,
+                'max_amount' => 50000,
+                'interest_rate' => 15.0,
+                'interest_type' => 'flat',
+                'min_term_months' => 1,
+                'max_term_months' => 12,
+                'min_membership_months' => 3,
+                'savings_requirement_percentage' => 10,
+                'requires_guarantors' => true,
+                'min_guarantors' => 1,
+                'max_guarantors' => 2,
+            ],
+            [
+                'name' => 'Business Loan',
+                'code' => 'BUSI-001',
+                'category' => self::CATEGORY_BUSINESS,
+                'description' => 'Funding for business expansion and capital',
+                'min_amount' => 10000,
+                'max_amount' => 500000,
+                'interest_rate' => 12.5,
+                'interest_type' => 'reducing',
+                'min_term_months' => 6,
+                'max_term_months' => 36,
+                'min_membership_months' => 6,
+                'savings_requirement_percentage' => 20,
+                'requires_guarantors' => true,
+                'min_guarantors' => 2,
+                'max_guarantors' => 4,
+            ],
+            [
+                'name' => 'Education Loan',
+                'code' => 'EDU-001',
+                'category' => self::CATEGORY_EDUCATION,
+                'description' => 'Funding for education expenses',
+                'min_amount' => 5000,
+                'max_amount' => 200000,
+                'interest_rate' => 10.0,
+                'interest_type' => 'reducing',
+                'min_term_months' => 12,
+                'max_term_months' => 48,
+                'min_membership_months' => 12,
+                'savings_requirement_percentage' => 15,
+                'requires_guarantors' => true,
+                'min_guarantors' => 2,
+                'max_guarantors' => 3,
+            ],
+        ];
     }
 }

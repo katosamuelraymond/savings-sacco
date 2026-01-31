@@ -6,87 +6,99 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
         Schema::create('users', function (Blueprint $table) {
             $table->id();
-            
-            // Member Identification
-            $table->string('member_number')->unique();
-            
-            // Personal Information
+
+            // ========== BASIC INFORMATION ==========
             $table->string('first_name');
             $table->string('last_name');
-            $table->enum('gender', ['Female', 'Male', 'Other'])->nullable();
+            $table->string('middle_name')->nullable();
+            $table->enum('gender', ['female', 'male'])->nullable();
             $table->date('date_of_birth')->nullable();
-            
-            // Contact Information
-            $table->string('email')->unique();
-            $table->string('phone')->unique();
+
+            // ========== CONTACT INFORMATION ==========
+            $table->string('email')->nullable();
+            $table->string('phone')->nullable();
             $table->text('address')->nullable();
-            
-            // Employment Information
-            $table->string('job_type')->nullable();
-            $table->string('employment_status')->nullable()->comment('e.g., Employed, Self-employed, Student, Unemployed');
-            
-            // Authentication & Security
-            $table->string('password');
+
+            // ========== AUTHENTICATION ==========
+            $table->string('password')->nullable();
             $table->timestamp('email_verified_at')->nullable();
             $table->rememberToken();
-            
-            // Next of Kin Information
-            $table->string('next_of_kin_name')->nullable();
-            $table->string('next_of_kin_relationship')->nullable()->comment('e.g., Spouse, Parent, Sibling');
-            $table->string('next_of_kin_contact')->nullable();
-            $table->text('next_of_kin_address')->nullable();
-            
-            // Document Storage
-            $table->string('national_id_path')->nullable()->comment('Path to uploaded national ID document');
-            $table->string('profile_picture_path')->nullable();
-            
-            // Membership Information
-            $table->enum('user_type', ['member', 'admin', 'treasurer', 'secretary'])->default('member');
-            $table->enum('membership_type', ['regular', 'associate', 'honorary'])->default('regular');
-            $table->date('date_joined');
-            $table->date('membership_expiry_date')->nullable();
-            
-            // Status & Flags
-            $table->enum('status', ['active', 'inactive', 'suspended', 'pending'])->default('pending');
-            $table->boolean('is_approved')->default(false)->comment('Admin approval status');
-            $table->boolean('has_agreed_to_terms')->default(false);
-            
-            // Financial Information (for quick access)
-            $table->decimal('share_balance', 15, 2)->default(0);
-            $table->decimal('savings_balance', 15, 2)->default(0);
-            $table->decimal('loan_balance', 15, 2)->default(0);
-            
-            // Audit & Meta Information
-            $table->foreignId('approved_by')->nullable()->constrained('users');
+
+            // ========== ROLE ==========
+            $table->enum('role', [
+                // Technical
+                'system_admin',
+
+                // Head Office
+                'head_office_admin',
+                'head_office_manager',
+
+                // Branch
+                'branch_manager',
+                'branch_secretary',
+                'branch_treasurer',
+                'mobile_treasurer',
+
+                // Member
+                'member'
+            ])->default('member');
+
+            // ========== MEMBER INFORMATION ==========
+            $table->string('member_number')->nullable()->unique();
+            $table->date('date_joined')->nullable();
+
+            // ========== STAFF INFORMATION ==========
+            $table->string('staff_id')->nullable()->unique();
+            $table->string('position')->nullable();
+            $table->date('employment_date')->nullable();
+            $table->enum('treasurer_type', ['office', 'mobile'])->nullable();
+            $table->string('operational_area')->nullable();
+
+            // ========== STATUS ==========
+            $table->enum('status', ['pending', 'active','rejected', 'suspended', 'inactive'])->default('pending');
+            $table->text('suspension_reason')->nullable();
+
+            $table->foreignId('approved_by')->nullable()->constrained('users')->onDelete('set null');
             $table->timestamp('approved_at')->nullable();
             $table->text('approval_notes')->nullable();
-            $table->text('suspension_reason')->nullable();
+
+            // ========== DOCUMENTS ==========
+            $table->string('national_id_path')->nullable();
+            $table->string('profile_picture')->nullable();
+
+            // ========== NEXT OF KIN ==========
+            $table->string('next_of_kin_name')->nullable();
+            $table->string('next_of_kin_relationship')->nullable();
+            $table->string('next_of_kin_contact')->nullable();
+
+            // ========== IDENTIFICATION ==========
+            $table->string('id_number')->nullable();
+            $table->enum('id_type', ['national_id', 'passport'])->nullable();
+
+            // ========== TERMS ==========
+            $table->boolean('has_agreed_to_terms')->default(false);
+            $table->timestamp('terms_agreed_at')->nullable();
+
+            // ========== AUDIT ==========
             $table->timestamp('last_login_at')->nullable();
             $table->ipAddress('last_login_ip')->nullable();
-            
-            // Timestamps
+            $table->foreignId('created_by')->nullable()->constrained('users')->onDelete('set null');
+
             $table->timestamps();
             $table->softDeletes();
-            
-            // Indexes for better performance
-            $table->index(['status', 'is_approved']);
-            $table->index(['user_type', 'status']);
-            $table->index('date_joined');
+
+            // ========== INDEXES ==========
+            $table->index(['role', 'status']);
+            $table->index('member_number');
             $table->index(['last_name', 'first_name']);
-            $table->index('membership_expiry_date');
+            $table->index('date_joined');
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::dropIfExists('users');

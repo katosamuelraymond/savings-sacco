@@ -3,153 +3,172 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Password;
+use Illuminate\Validation\ValidationException;
 
 class LoginController extends Controller
 {
-    // Show login form
     public function showLoginForm()
     {
-        return view('login');
+        return view('auth.login');
     }
 
-    // Handle login
     public function login(Request $request)
     {
-        // Validate the request
-        $credentials = $request->validate([
-            'email' => 'required|email',
+        // Update validation to accept 'email' field
+        $request->validate([
+            'email' => 'required|string', // Changed from 'login' to 'email'
             'password' => 'required',
         ]);
 
-        // Attempt to log the user in
+        // Determine if login is email or phone
+        $loginType = $this->getLoginType($request->email);
+
+        // Build credentials
+        $credentials = [
+            $loginType => $request->email,
+            'password' => $request->password,
+        ];
+
         if (Auth::attempt($credentials, $request->boolean('remember'))) {
-            $user = Auth::user();
-            
-            // Check if user is approved
-            if (!$user->is_approved) {
-                Auth::logout();
-                return back()
-                    ->withInput()
-                    ->with('error', 'Your account is pending approval. Please wait for admin approval.');
-            }
-
-            // Check if user is active
-            if ($user->status !== 'active') {
-                Auth::logout();
-                return back()
-                    ->withInput()
-                    ->with('error', 'Your account is ' . $user->status . '. Please contact administrator.');
-            }
-
-            // Record login information
-            $user->recordLogin($request->ip());
-
-            // Regenerate session
             $request->session()->regenerate();
 
-            // Redirect based on user type
+            $user = Auth::user();
+
+            // Check if user can login
+            if (!$this->userCanLogin($user)) {
+                Auth::logout();
+                throw ValidationException::withMessages([
+                    'email' => $this->getLoginErrorMessage($user), // Changed from 'login' to 'email'
+                ]);
+            }
+
+            // Record login
+            $user->recordLogin($request->ip());
+
+            // Redirect based on role
             return $this->redirectToDashboard($user);
         }
 
-        // Authentication failed
-        return back()
-            ->withInput()
-            ->with('error', 'Invalid credentials. Please try again.');
+        throw ValidationException::withMessages([
+            'email' => 'Invalid credentials. Please try again.', // Changed from 'login' to 'email'
+        ]);
     }
 
-    // Handle logout
     public function logout(Request $request)
     {
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect('/')
-            ->with('success', 'You have been logged out successfully.');
+        return redirect('/');
     }
 
-    // Dashboard
-    public function dashboard()
+    /**
+     * Determine if login input is email or phone
+     */
+    private function getLoginType($login)
     {
-        $user = Auth::user();
-        $savingsBalance = $user->savingsBalance;
-        $loans = $user->loans()->latest()->take(5)->get();
-        $recentSavings = $user->savings()->latest()->take(5)->get();
-        
-        return view('dashboard', compact('user', 'savingsBalance', 'loans', 'recentSavings'));
+        // Check if it's an email
+        if (filter_var($login, FILTER_VALIDATE_EMAIL)) {
+            return 'email';
+        }
+
+        // Otherwise assume it's a phone number
+        return 'phone';
     }
 
-    // Contribution page
-    public function contribution()
+    /**
+     * Check if user can login
+     */
+    private function userCanLogin($user)
     {
-        $user = Auth::user();
-        return view('contribution', compact('user'));
+        // User must be active
+        if (!$user->isActive()) {
+            return false;
+        }
+
+        // User must have login credentials (email OR phone AND password)
+        if (!$user->canLogin()) {
+            return false;
+        }
+
+        return true;
     }
 
-    // Redirect users based on their type
+    /**
+     * Get appropriate error message based on user status
+     */
+    private function getLoginErrorMessage($user)
+    {
+        if (!$user->isActive()) {
+            switch ($user->status) {
+                case 'pending':
+                    return 'Your account is pending approval. Please wait for admin approval.';
+
+                case 'suspended':
+                    return 'Your account has been suspended. Reason: ' .
+                        ($user->suspension_reason ?? 'Contact administrator for details.');
+
+                case 'inactive':
+                    return 'Your account is inactive. Please contact administrator.';
+
+                default:
+                    return 'Your account status is invalid. Please contact administrator.';
+            }
+        }
+
+        // User is active but cannot login (no email/phone or password)
+        if (!$user->canLogin()) {
+            return 'Your account does not have login access. Please contact your branch.';
+        }
+
+        return 'Unable to login. Please contact administrator.';
+    }
+
+    /**
+     * Redirect user to appropriate dashboard based on role
+     */
     private function redirectToDashboard($user)
     {
-        if ($user->isAdmin()) {
-            return redirect()->route('admin.dashboard')
-                ->with('success', 'Welcome back, Administrator!');
+        // System Admin
+        if ($user->isSystemAdmin()) {
+            return redirect()->route('admin.dashboard');
         }
 
-        return redirect()->route('dashboard')
-            ->with('success', 'Welcome back, ' . $user->first_name . '!');
+        // Head Office
+        if ($user->isHeadOfficeAdmin() || $user->isHeadOfficeManager()) {
+            return redirect()->route('head-office.dashboard');
+        }
+
+        // Branch Manager
+        if ($user->isBranchManager()) {
+            return redirect()->route('branch-manager.dashboard');
+        }
+
+        // Branch Secretary
+        if ($user->isBranchSecretary()) {
+            return redirect()->route('secretary.dashboard');
+        }
+
+        // Branch Treasurer
+        if ($user->isBranchTreasurer()) {
+            return redirect()->route('branch-treasurer.dashboard');
+        }
+
+        // Mobile Treasurer
+        if ($user->isMobileTreasurer()) {
+            return redirect()->route('mobile-treasurer.dashboard');
+        }
+
+        // Member
+        if ($user->isMember()) {
+            return redirect()->route('member.dashboard');
+        }
+
+        // Fallback - Home page
+        return redirect()->route('home');
     }
-    // Show forgot password form
-public function showForgotPasswordForm()
-{
-    return view('auth.forgot-password');
-}
-
-// Send password reset link
-public function sendResetLink(Request $request)
-{
-    $request->validate(['email' => 'required|email']);
-
-    $status = Password::sendResetLink(
-        $request->only('email')
-    );
-
-    return $status === Password::RESET_LINK_SENT
-        ? back()->with(['status' => __($status)])
-        : back()->withErrors(['email' => __($status)]);
-}
-
-// Show reset password form
-public function showResetForm(Request $request, $token = null)
-{
-    return view('auth.reset-password', [
-        'token' => $token,
-        'email' => $request->email
-    ]);
-}
-
-// Reset password
-public function resetPassword(Request $request)
-{
-    $request->validate([
-        'token' => 'required',
-        'email' => 'required|email',
-        'password' => 'required|min:8|confirmed',
-    ]);
-
-    $status = Password::reset(
-        $request->only('email', 'password', 'password_confirmation', 'token'),
-        function ($user, $password) {
-            $user->forceFill([
-                'password' => Hash::make($password)
-            ])->save();
-        }
-    );
-
-    return $status == Password::PASSWORD_RESET
-        ? redirect()->route('login')->with('status', __($status))
-        : back()->withErrors(['email' => [__($status)]]);
-}
 }

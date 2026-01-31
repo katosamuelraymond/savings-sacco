@@ -13,13 +13,8 @@ class MeetingAttendance extends Model
         'meeting_id',
         'user_id',
         'attended',
-        'apology_reason',
-        'time_in',
-    ];
-
-    protected $casts = [
-        'attended' => 'boolean',
-        'time_in' => 'datetime',
+        'arrival_time',
+        'notes',
     ];
 
     // Relationships
@@ -31,14 +26,5 @@ class MeetingAttendance extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
-    }
-
-    // Helpers
-    public function markAttendance($attended = true, $apologyReason = null, $timeIn = null)
-    {
-        $this->attended = $attended;
-        $this->apology_reason = $apologyReason;
-        $this->time_in = $timeIn ?? ($attended ? now() : null);
-        $this->save();
     }
 }
